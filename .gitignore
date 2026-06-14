@@ -1,0 +1,13 @@
+# Claude Code のローカル設定(マシン固有)
+.claude/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# エディタ
+.vscode/
+.idea/
+
+# Node(将来 npm を使う場合に備えて)
+node_modules/
