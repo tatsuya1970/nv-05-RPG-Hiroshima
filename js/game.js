@@ -149,10 +149,10 @@ function update(dt) {
   }
 
   let dx = 0, dy = 0;
-  if (heldAny('ArrowUp', 'w', 'W')) dy = -1;
-  else if (heldAny('ArrowDown', 's', 'S')) dy = 1;
-  else if (heldAny('ArrowLeft', 'a', 'A')) dx = -1;
-  else if (heldAny('ArrowRight', 'd', 'D')) dx = 1;
+  if (heldAny('ArrowUp', 'w')) dy = -1;
+  else if (heldAny('ArrowDown', 's')) dy = 1;
+  else if (heldAny('ArrowLeft', 'a')) dx = -1;
+  else if (heldAny('ArrowRight', 'd')) dx = 1;
   if (!dx && !dy) { G.walkT = 0; return; }
 
   G.fx = dx; G.fy = dy;
@@ -196,19 +196,31 @@ function openMenu() {
     G.inv[ids[i]]--;
     const h = Math.min(it.heal, P.maxhp - P.hp);
     P.hp += h;
+    Sound.sfx('heal');
     G.say([`${it.name} を たべた！ HPが ${h} かいふくした！`]);
   });
 }
 
 /* ---------- 入力 ---------- */
 
+// 押下キーの正規化: 1文字キー(英字)は小文字に統一する。
+// こうしないと Shift/CapsLock で keydown='D'・keyup='d' のようにズレ、
+// held['D'] が押しっぱなし扱いで残って「勝手に右へ動く」原因になる。
+function heldKey(k) { return k.length === 1 ? k.toLowerCase() : k; }
+
 document.addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
   Sound.unlock(); // ブラウザの自動再生制限はユーザー操作で解除される
-  G.held[e.key] = true;
+  G.held[heldKey(e.key)] = true;
   press(e.key);
 });
-document.addEventListener('keyup', e => { G.held[e.key] = false; });
+document.addEventListener('keyup', e => { G.held[heldKey(e.key)] = false; });
+
+// フォーカスを失うと keyup を取りこぼし、キーが押しっぱなし扱いで残る。
+// 画面外/別タブ/別ウィンドウへ移ったら全キーをクリアして暴走を防ぐ。
+function clearHeld() { G.held = {}; }
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('blur', clearHeld);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearHeld(); });
 
 function press(k) {
   if (k === 'm' || k === 'M') {
@@ -329,6 +341,45 @@ function shadow(x, y, r) {
   cx.fill();
 }
 
+/* ---------- 画面エフェクト(シェイク・フラッシュ・袋叩き) ---------- */
+
+G.shakeT = 0; G.shakeDur = 1; G.shakeMag = 0;
+G.flashFx = null;   // { color, t, dur }
+G.impactT = 0;      // 袋叩きの衝撃マーク表示時間
+
+function shakeScreen(ms, mag) {
+  if (ms > G.shakeT) { G.shakeT = ms; G.shakeDur = ms; }
+  G.shakeMag = Math.max(G.shakeMag, mag || 6);
+}
+function flashScreen(color, ms) { G.flashFx = { color: color || '#fff', t: ms, dur: ms }; }
+
+/* 遭遇演出(モンスター・やくざ): 一瞬の発光＋揺れ＋効果音 */
+function encounterEffect(color) {
+  shakeScreen(320, 7);
+  flashScreen(color || '#ffffff', 240);
+  Sound.sfx('encounter');
+}
+/* 袋叩き・ぼこぼこ演出: 激しい揺れ＋赤フラッシュ＋連打音＋衝撃マーク */
+function beatingEffect() {
+  shakeScreen(700, 11);
+  flashScreen('#ff2436', 420);
+  G.impactT = 700;
+  Sound.sfx('beating');
+}
+
+function updateEffects(dt) {
+  if (G.shakeT > 0) { G.shakeT -= dt; if (G.shakeT <= 0) { G.shakeT = 0; G.shakeMag = 0; } }
+  if (G.flashFx) { G.flashFx.t -= dt; if (G.flashFx.t <= 0) G.flashFx = null; }
+  if (G.impactT > 0) G.impactT -= dt;
+}
+
+function hexToRgba(hex, a) {
+  let h = String(hex).replace('#', '');
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
 /* ---------- 描画 ---------- */
 
 /* 主人公中心のカメラ(マップ端でクランプ) */
@@ -342,25 +393,106 @@ function camera() {
   return { x: camx, y: camy };
 }
 
+/* 1タイルのドット絵の木(影＋幹＋重ねた葉) */
+function drawTreeTile(sx, sy) {
+  cx.fillStyle = 'rgba(0,0,0,0.18)';
+  cx.beginPath(); cx.ellipse(sx + 16, sy + 27, 9, 3, 0, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = '#6e4b2c';
+  cx.fillRect(sx + 14, sy + 17, 4, 9);
+  cx.fillStyle = '#256b34';
+  cx.beginPath(); cx.arc(sx + 16, sy + 12, 9, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = '#34924a';
+  cx.beginPath(); cx.arc(sx + 12, sy + 11, 6, 0, Math.PI * 2); cx.fill();
+  cx.beginPath(); cx.arc(sx + 20, sy + 13, 6, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = '#49ad5e';
+  cx.beginPath(); cx.arc(sx + 14, sy + 9, 4, 0, Math.PI * 2); cx.fill();
+}
+
 function renderMap() {
   const m = MAPS[G.mapId];
   const cam = camera();
+  const grid = m.grid;
+  const GW = grid[0].length, GH = grid.length;
+  const isWater = (x, y) => {
+    if (x < 0 || y < 0 || x >= GW || y >= GH) return true; // 画面外は水(海の縁)
+    const tt = TILES[grid[y][x]];
+    return !!(tt && tt.water);
+  };
   const x0 = Math.max(0, Math.floor(cam.x / TILE));
   const y0 = Math.max(0, Math.floor(cam.y / TILE));
-  const x1 = Math.min(m.grid[0].length - 1, Math.ceil((cam.x + 640) / TILE));
-  const y1 = Math.min(m.grid.length - 1, Math.ceil((cam.y + 480) / TILE));
+  const x1 = Math.min(GW - 1, Math.ceil((cam.x + 640) / TILE));
+  const y1 = Math.min(GH - 1, Math.ceil((cam.y + 480) / TILE));
 
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
-      const ch = m.grid[y][x];
+      const ch = grid[y][x];
       const t = TILES[ch];
       const sx = x * TILE - cam.x, sy = y * TILE - cam.y;
+      const hsh = (x * 73856 + y * 19349) >>> 0; // タイル固定の擬似乱数
+
+      // 川・海: 2トーンの水面＋動く波＋岸の浅瀬で自然な水際に
+      if (t.water) {
+        cx.fillStyle = '#2f6fc0';
+        cx.fillRect(sx, sy, TILE, TILE);
+        cx.fillStyle = 'rgba(120,180,225,0.28)';
+        cx.fillRect(sx, sy + 5, TILE, 7);
+        if ((x + y + Math.floor(G.t / 600)) % 3 === 0) {
+          cx.fillStyle = 'rgba(255,255,255,0.28)';
+          cx.fillRect(sx + 6, sy + 14, 14, 2);
+          cx.fillRect(sx + 15, sy + 23, 9, 2);
+        }
+        cx.fillStyle = 'rgba(196,226,238,0.55)'; // 岸辺の浅瀬
+        if (!isWater(x, y - 1)) cx.fillRect(sx, sy, TILE, 5);
+        if (!isWater(x, y + 1)) cx.fillRect(sx, sy + TILE - 5, TILE, 5);
+        if (!isWater(x - 1, y)) cx.fillRect(sx, sy, 5, TILE);
+        if (!isWater(x + 1, y)) cx.fillRect(sx + TILE - 5, sy, 5, TILE);
+        continue;
+      }
+
+      // 陸のベース
       cx.fillStyle = t.color;
       cx.fillRect(sx, sy, TILE, TILE);
-      if (t.water && (x + y + Math.floor(G.t / 600)) % 4 === 0) {
-        cx.fillStyle = 'rgba(255,255,255,0.25)';
-        cx.fillRect(sx + 6, sy + 14, 20, 3);
+
+      // 草むら: 色ムラ＋草の房＋ときどき花
+      if (ch === '.') {
+        cx.fillStyle = (hsh % 3 === 0) ? 'rgba(255,255,255,0.06)'
+                     : (hsh % 3 === 1) ? 'rgba(0,0,0,0.05)' : 'rgba(150,210,150,0.07)';
+        cx.fillRect(sx, sy, TILE, TILE);
+        cx.fillStyle = 'rgba(30,86,38,0.5)';
+        cx.fillRect(sx + 5 + (hsh % 5), sy + 20, 2, 5);
+        cx.fillRect(sx + 17 + (hsh % 4), sy + 12, 2, 5);
+        cx.fillRect(sx + 24 + (hsh % 3), sy + 24, 2, 4);
+        if (hsh % 9 === 0) { // 花
+          cx.fillStyle = ['#f6d34a', '#ef7da0', '#ffffff', '#c79bf0'][hsh % 4];
+          cx.fillRect(sx + 11 + (hsh % 6), sy + 8 + (hsh % 5), 3, 3);
+        }
+        if (hsh % 29 === 0) { // まばらな茂み(装飾・通行は可)
+          const bx = sx + 8 + (hsh % 12), by = sy + 18;
+          cx.fillStyle = '#2c7a3c';
+          cx.beginPath(); cx.arc(bx + 4, by, 6, 0, Math.PI * 2); cx.fill();
+          cx.fillStyle = '#3a9a4e';
+          cx.beginPath(); cx.arc(bx, by - 2, 4, 0, Math.PI * 2); cx.fill();
+          cx.beginPath(); cx.arc(bx + 8, by - 1, 4, 0, Math.PI * 2); cx.fill();
+        }
       }
+
+      // 砂浜: 細かな粒
+      if (ch === 's') {
+        cx.fillStyle = 'rgba(0,0,0,0.06)';
+        cx.fillRect(sx + 6 + (hsh % 7), sy + 10, 2, 2);
+        cx.fillRect(sx + 19 + (hsh % 5), sy + 22, 2, 2);
+      }
+
+      // 道: 縁取りと小石でアスファルト感
+      if (ch === '=') {
+        cx.fillStyle = 'rgba(110,90,62,0.20)';
+        cx.fillRect(sx, sy, TILE, 2);
+        cx.fillRect(sx, sy + TILE - 2, TILE, 2);
+        cx.fillStyle = 'rgba(255,255,255,0.10)';
+        cx.fillRect(sx + 7 + (hsh % 10), sy + 13, 3, 2);
+        cx.fillRect(sx + 2 + (hsh % 12), sy + 24, 2, 2);
+      }
+
       if (t.bridge) {
         cx.fillStyle = '#8a6a45';
         cx.fillRect(sx, sy + 3, TILE, 26);
@@ -369,21 +501,31 @@ function renderMap() {
         cx.fillRect(sx, sy + 27, TILE, 2);
         cx.fillRect(sx, sy + 14, TILE, 2);
       }
+
+      // 線路: 枕木＋金属レール2本
       if (t.rail) {
-        cx.fillStyle = '#5a5248';
-        cx.fillRect(sx, sy + 8, TILE, 4);
-        cx.fillRect(sx, sy + 20, TILE, 4);
+        cx.fillStyle = '#6b5a45';
+        for (let i = 2; i < TILE; i += 8) cx.fillRect(sx + i, sy + 9, 3, 14);
+        cx.fillStyle = '#9296a0';
+        cx.fillRect(sx, sy + 10, TILE, 3);
+        cx.fillRect(sx, sy + 19, TILE, 3);
       }
+
+      // 建物: 屋根＋窓＋ドア
       if (t.roof) {
         cx.fillStyle = t.roof;
         cx.fillRect(sx, sy, TILE, 12);
-        if (t.win) {
-          cx.fillStyle = t.win;
-          cx.fillRect(sx + 6, sy + 17, 5, 5);
-          cx.fillRect(sx + 14, sy + 17, 5, 5);
-          cx.fillRect(sx + 22, sy + 17, 5, 5);
-        }
+        cx.fillStyle = 'rgba(0,0,0,0.15)';
+        cx.fillRect(sx, sy + 10, TILE, 2);
+        cx.fillStyle = t.win || '#e8ddc0';
+        cx.fillRect(sx + 5, sy + 16, 5, 5);
+        cx.fillRect(sx + 22, sy + 16, 5, 5);
+        cx.fillRect(sx + 5, sy + 24, 5, 4);
+        cx.fillRect(sx + 22, sy + 24, 5, 4);
+        cx.fillStyle = 'rgba(40,28,18,0.45)';
+        cx.fillRect(sx + 13, sy + 22, 6, 10);
       }
+
       if (t.rock) {
         cx.fillStyle = '#6f6557';
         cx.fillRect(sx + 4, sy + 6, 10, 8);
@@ -391,12 +533,10 @@ function renderMap() {
         cx.fillStyle = '#a59a88';
         cx.fillRect(sx + 18, sy + 4, 8, 5);
       }
-      if (ch === '.' && (x * 7 + y * 13) % 5 === 0) {
-        cx.fillStyle = 'rgba(0,0,0,0.12)';
-        cx.fillRect(sx + 10, sy + 12, 4, 4);
-        cx.fillRect(sx + 20, sy + 22, 4, 4);
-      }
-      if (t.deco) emoji(t.deco, sx + 16, sy + 17, 26);
+
+      // 木はドット絵、その他の deco は絵文字
+      if (ch === 'T') drawTreeTile(sx, sy);
+      else if (t.deco) emoji(t.deco, sx + 16, sy + 17, 26);
     }
   }
 
@@ -450,6 +590,7 @@ function renderHUD() {
 
 function renderDialog() {
   panel(16, 354, 608, 110);
+  cx.font = '17px Meiryo, sans-serif'; // wrapの計測を実描画(17px)と一致させる
   const lines = wrap(G.dialog.lines[0], 560);
   for (let i = 0; i < Math.min(lines.length, 4); i++) {
     text(lines[i], 36, 384 + i * 24, 17);
@@ -598,9 +739,7 @@ function renderEnding() {
   }
 }
 
-function render() {
-  cx.fillStyle = '#000';
-  cx.fillRect(0, 0, 640, 480);
+function drawScene() {
   if (G.state === 'title') { renderTitle(); return; }
   if (G.state === 'ending') { renderEnding(); return; }
   if (G.state === 'battle') { renderBattle(); return; }
@@ -613,20 +752,48 @@ function render() {
   }
 }
 
+function render() {
+  cx.fillStyle = '#000';
+  cx.fillRect(0, 0, 640, 480);
+
+  // 画面シェイク(エフェクト中だけキャンバスをずらす)
+  let ox = 0, oy = 0;
+  if (G.shakeT > 0) {
+    const k = G.shakeMag * (G.shakeT / G.shakeDur);
+    ox = (Math.random() * 2 - 1) * k;
+    oy = (Math.random() * 2 - 1) * k;
+  }
+  cx.save();
+  cx.translate(Math.round(ox), Math.round(oy));
+  drawScene();
+  cx.restore();
+
+  // 袋叩きの衝撃マーク(点滅)
+  if (G.impactT > 0 && Math.floor(G.t / 90) % 2 === 0) {
+    emoji('💥', 170, 150, 60);
+    emoji('💢', 480, 130, 48);
+    emoji('💥', 360, 320, 52);
+  }
+
+  // フラッシュ(発光オーバーレイ)
+  if (G.flashFx) {
+    const a = Math.max(0, Math.min(0.7, 0.7 * (G.flashFx.t / G.flashFx.dur)));
+    cx.fillStyle = hexToRgba(G.flashFx.color, a);
+    cx.fillRect(0, 0, 640, 480);
+  }
+}
+
 /* ---------- メインループ ---------- */
 
 var last = 0;
-var inBattleMusic = false;
 function loop(ts) {
   const dt = Math.min(50, ts - last);
   last = ts;
   G.t += dt;
-  // 戦闘BGM: バトル状態への出入りで開始/停止
-  const battling = G.state === 'battle';
-  if (battling !== inBattleMusic) {
-    if (battling) Sound.startBattle(); else Sound.stopMusic();
-    inBattleMusic = battling;
-  }
+  // BGMは常時ループ。戦闘中は戦闘曲、それ以外はフィールド曲へ自動で切替。
+  // (各関数は同じ曲が流れていれば何もしないので毎フレーム呼んで良い)
+  if (G.state === 'battle') Sound.startBattle(); else Sound.playField();
+  updateEffects(dt);
   update(dt);
   render();
   requestAnimationFrame(loop);

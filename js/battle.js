@@ -12,11 +12,27 @@ var Battle = (function () {
     return Math.max(1, Math.round(atk * (0.85 + Math.random() * 0.3) - def * 0.5));
   }
 
+  /* 表示メッセージの内容に合わせて効果音を鳴らす(テキスト表示と同期) */
+  function cue(m) {
+    if (!m) return;
+    if (m.indexOf('あらわれた') >= 0) return Sound.sfx('encounter');
+    if (m.indexOf('うけた') >= 0) return Sound.sfx('hurt');        // 被弾
+    if (m.indexOf('かいふく') >= 0) return Sound.sfx('heal');
+    if (m.indexOf('たおした') >= 0) return Sound.sfx('win');
+    if (m.indexOf('レベルアップ') >= 0) return Sound.sfx('levelup');
+    if (m.indexOf('にげだした') >= 0) return Sound.sfx('flee');
+    if (m.indexOf('まっくら') >= 0) return Sound.sfx('lose');
+    if (m.indexOf('カープだましい') >= 0 || m.indexOf('こんしんの') >= 0) return Sound.sfx('skill');
+    if (m.indexOf('ダメージ') >= 0) return Sound.sfx('hit');        // 与ダメージ
+    if (m.indexOf('こうげき') >= 0) return Sound.sfx('attack');
+  }
+
   function setMsgs(G, q, after) {
     const B = G.battle;
     B.queue = q;
     B.mode = 'msg';
     B.after = after;
+    cue(q[0]); // 先頭メッセージは即表示されるのでここで鳴らす
   }
 
   function itemList(G) {
@@ -139,6 +155,9 @@ var Battle = (function () {
         boss: !!e.boss,
       };
       G.state = 'battle';
+      cue(G.battle.queue[0]); // 「あらわれた！」に同期して出現SE
+      // 遭遇エフェクト(発光＋揺れ)。効果音は上の cue が鳴らす
+      if (typeof shakeScreen === 'function') { shakeScreen(340, 7); flashScreen('#ffffff', 240); }
     },
 
     press(G, k) {
@@ -152,7 +171,9 @@ var Battle = (function () {
       if (B.mode === 'msg') {
         if (ok) {
           B.queue.shift();
-          if (!B.queue.length) {
+          if (B.queue.length) {
+            cue(B.queue[0]); // 次の行が表示される瞬間に効果音
+          } else {
             const f = B.after;
             B.after = null;
             if (f) f();
@@ -162,16 +183,16 @@ var Battle = (function () {
       }
 
       if (B.mode === 'cmd') {
-        if (up) B.cmd = (B.cmd + CMDS.length - 1) % CMDS.length;
-        else if (down) B.cmd = (B.cmd + 1) % CMDS.length;
+        if (up) { B.cmd = (B.cmd + CMDS.length - 1) % CMDS.length; Sound.sfx('select'); }
+        else if (down) { B.cmd = (B.cmd + 1) % CMDS.length; Sound.sfx('select'); }
         else if (ok) doCmd(G, B.cmd);
         return;
       }
 
       if (B.mode === 'item') {
         const n = itemList(G).length + 1; // +「もどる」
-        if (up) B.item = (B.item + n - 1) % n;
-        else if (down) B.item = (B.item + 1) % n;
+        if (up) { B.item = (B.item + n - 1) % n; Sound.sfx('select'); }
+        else if (down) { B.item = (B.item + 1) % n; Sound.sfx('select'); }
         else if (cancel) B.mode = 'cmd';
         else if (ok) {
           if (B.item === n - 1) { B.mode = 'cmd'; return; }
